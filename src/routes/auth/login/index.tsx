@@ -172,12 +172,12 @@ function LoginComponent() {
               </span>
             </label>
 
-            <Link
+{/*             <Link
               to="/auth/forgot-password"
               className="link link-primary font-bold hover:underline"
             >
               Mot de passe oublié ?
-            </Link>
+            </Link> */}
           </div>
 
           <LoadingButton
@@ -189,10 +189,10 @@ function LoginComponent() {
           </LoadingButton>
 
           <div className="text-center text-sm font-semibold text-base-content/60">
-            Nouveau sur NexPay ?{' '}
-            <Link to="/auth/register" className="link link-primary font-bold">
+            Nouveau sur NexPay ? Les inscriptions ouvrent bientôt. Rejoignez la liste d'attente pour tester en premier.{' '}
+{/*             <Link to="/auth/register" className="link link-primary font-bold">
               Créer un compte
-            </Link>
+            </Link> */}
           </div>
 
           {/* Security lock indicator */}
