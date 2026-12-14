@@ -4,6 +4,10 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '#/db'
 import { waitlist } from '#/db/schema'
+import {
+  landingWaitlistInputSchema,
+  validateLandingContact,
+} from '#/lib/landing-waitlist-validation'
 
 const WAITLIST_RATE_LIMIT_MAX = 5
 const WAITLIST_RATE_LIMIT_WINDOW_SECONDS = 60
@@ -93,4 +97,46 @@ export const joinWaitlist = createServerFn({ method: 'POST' })
 
     await db.insert(waitlist).values({ email: input.email, country: input.country }).onConflictDoNothing({ target: waitlist.email })
     return { success: true }
+  })
+
+export type LandingWaitlistStatus =
+  | 'created'
+  | 'duplicate'
+  | 'rate_limited'
+  | 'invalid'
+
+function getLandingClientIp() {
+  const headers = getRequestHeaders()
+  const realIp = headers.get('x-real-ip')
+  if (realIp) return normalizeIpAddress(realIp)
+
+  const forwarded = headers.get('x-forwarded-for')?.split(',', 1)[0]?.trim()
+  if (forwarded) return normalizeIpAddress(forwarded)
+
+  return process.env.NODE_ENV !== 'production' ? '127.0.0.1' : 'local'
+}
+
+export const joinLandingWaitlist = createServerFn({ method: 'POST' })
+  .validator((data) => landingWaitlistInputSchema.parse(data))
+  .handler(async ({ data }): Promise<{ status: LandingWaitlistStatus }> => {
+    const input = landingWaitlistInputSchema.parse(data)
+    if (input.website) return { status: 'created' }
+
+    const validated = validateLandingContact(input.contact)
+    if (!validated.success) return { status: 'invalid' }
+
+    purgeExpiredRateLimits()
+    const isAllowed = await consumeWaitlistRateLimit(getLandingClientIp())
+    if (!isAllowed) return { status: 'rate_limited' }
+
+    const inserted = await db
+      .insert(waitlist)
+      .values({
+        email: validated.data.normalized,
+        country: 'Non spécifié',
+      })
+      .onConflictDoNothing({ target: waitlist.email })
+      .returning({ id: waitlist.id })
+
+    return { status: inserted.length > 0 ? 'created' : 'duplicate' }
   })

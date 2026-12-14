@@ -1,26 +1,25 @@
-import { CtaFooterSection } from './cta-footer'
-import { AfricaMapSection } from './africa-map'
+import { CorridorsSection } from './corridors-section'
 import { HeroSection } from './hero'
 import { HowItWorksSection } from './how-it-works'
-import { ImpactBanner } from './impact-banner'
+import { SiteFooter } from './site-footer'
 import { SiteHeader } from './site-header'
-import { SavingsSection } from './savings-section'
-import { TransferFlowsSection } from './transfer-flows'
-import { WaitlistHelpSection } from './waitlist-help'
+import { WaitlistSection } from './waitlist-section'
 
 export function LandingPage() {
   return (
-    <main className="relative overflow-hidden">
-      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[560px] bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.16),transparent_46%),radial-gradient(circle_at_80%_0%,rgba(249,115,22,0.12),transparent_30%)]" />
+    <div className="relative min-h-screen overflow-x-clip">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[420px] bg-[radial-gradient(circle_at_top,rgba(234,179,8,0.18),transparent_52%),radial-gradient(circle_at_80%_0%,rgba(249,115,22,0.14),transparent_34%)]"
+      />
       <SiteHeader />
-      <HeroSection />
-      <TransferFlowsSection />
-      <ImpactBanner />
-      <HowItWorksSection />
-      <SavingsSection />
-      <AfricaMapSection />
-      <WaitlistHelpSection />
-      <CtaFooterSection />
-    </main>
+      <main id="contenu-principal" tabIndex={-1}>
+        <HeroSection />
+        <HowItWorksSection />
+        <CorridorsSection />
+        <WaitlistSection />
+      </main>
+      <SiteFooter />
+    </div>
   )
 }
