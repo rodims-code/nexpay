@@ -1,0 +1,8 @@
+$kind: collection
+auth:
+  - id: 2eb324e9-06c3-4ef3-8aa6-377657abd078
+    type: apikey
+    name: API Key
+    credentials:
+      key: test1
+      value: sk_test_5CV-8PNFUsbhYeS5vZO5FmikqzSzcpMq9O-e7vyq-V8
