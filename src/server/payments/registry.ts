@@ -11,10 +11,12 @@
  *   3. L'ajouter à l'objet providers
  */
 import { monerooProvider } from './providers/moneroo.ts'
+import { saspayProvider } from './providers/saspay.ts'
 
 /** Pourquoi : registre central — le métier ne dépend jamais d'un import direct. */
 const providers = {
   moneroo: monerooProvider,
+  saspay: saspayProvider,
   // pawapay: pawapayProvider, ← à décommenter plus tard
 } as const
 
@@ -22,6 +24,8 @@ const providers = {
  * Retourne l'adaptateur demandé.
  * TypeScript garantit que seuls les noms enregistrés sont acceptés à la compilation.
  */
-export function getProvider(name: keyof typeof providers) {
-  return providers[name]
+export function getProvider(name = process.env.PAYMENTS_PROVIDER ?? 'saspay') {
+  const provider = providers[name as keyof typeof providers]
+  if (!provider) throw new Error('Fournisseur de paiement indisponible')
+  return provider
 }

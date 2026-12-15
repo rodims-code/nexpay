@@ -1,0 +1,11 @@
+ALTER TABLE "transaction" ALTER COLUMN "status" SET DEFAULT 'created';
+ALTER TABLE "payment_transaction" ALTER COLUMN "amount" TYPE text USING "amount"::text;
+ALTER TABLE "payment_transaction" ADD COLUMN IF NOT EXISTS "idempotency_key" text DEFAULT gen_random_uuid()::text;
+ALTER TABLE "payment_transaction" ADD COLUMN IF NOT EXISTS "payout_reference" text;
+ALTER TABLE "payment_transaction" ADD COLUMN IF NOT EXISTS "payout_idempotency_key" text;
+UPDATE "payment_transaction" SET "idempotency_key" = COALESCE("id", gen_random_uuid()::text) WHERE "idempotency_key" IS NULL;
+ALTER TABLE "payment_transaction" ALTER COLUMN "idempotency_key" SET NOT NULL;
+ALTER TABLE "payment_transaction" ALTER COLUMN "idempotency_key" DROP DEFAULT;
+CREATE UNIQUE INDEX IF NOT EXISTS "payment_transaction_idempotency_key_unique" ON "payment_transaction" ("idempotency_key");
+CREATE UNIQUE INDEX IF NOT EXISTS "payment_transaction_payout_idempotency_key_unique" ON "payment_transaction" ("payout_idempotency_key") WHERE "payout_idempotency_key" IS NOT NULL;
+CREATE TABLE IF NOT EXISTS "webhook_event" ("id" text PRIMARY KEY NOT NULL, "provider" text NOT NULL, "event_id" text NOT NULL UNIQUE, "created_at" timestamp DEFAULT now() NOT NULL);

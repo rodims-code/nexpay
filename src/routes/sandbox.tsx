@@ -10,7 +10,7 @@ const checklist: Array<{
   { label: 'Société créée', status: 'todo' },
   { label: 'Objet social validé', status: 'todo' },
   { label: 'Compte bancaire pro', status: 'todo' },
-  { label: 'KYB Moneroo', status: 'todo' },
+  { label: 'Compte SasPay sandbox', status: 'todo' },
   { label: 'KYB pawaPay', status: 'todo' },
   { label: 'Avis juridique local', status: 'todo' },
   { label: 'KYC/AML défini', status: 'todo' },
@@ -219,7 +219,7 @@ function Sandbox() {
 
                 <div className="chat chat-start">
                   <div className="chat-bubble">
-                    Envoi de 50 USD vers
+                    Envoi selon la devise du trajet vers
                     Kinshasa
                   </div>
                 </div>
@@ -358,7 +358,7 @@ function Sandbox() {
             <p className="text-base-content/70">
               Soyez averti dès l'ouverture
               officielle des tests privés et
-              du lancement de Moneroo.
+                    du lancement de SasPay.
             </p>
 
             <form

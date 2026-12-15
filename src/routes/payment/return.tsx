@@ -174,10 +174,10 @@ function statusTitle(status: PageStatus): string {
 function statusMessage(status: PageStatus): string {
   switch (status) {
     case 'loading':
-      return 'Nous vérifions l\'état de votre paiement auprès de Moneroo…'
+      return 'Nous vérifions l\'état de votre paiement auprès de SasPay…'
     case 'success':
       // Important : ne pas dire "transfert envoyé" — le payout est hors périmètre.
-      return 'Votre paiement a été validé par Moneroo. Le transfert au destinataire sera traité séparément.'
+      return 'Votre paiement a été validé par SasPay. Le transfert au destinataire sera traité séparément.'
     case 'pending':
       return 'Votre paiement est en cours de traitement. Cette page se met à jour automatiquement.'
     case 'failed':

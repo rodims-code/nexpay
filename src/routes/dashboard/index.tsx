@@ -58,12 +58,12 @@ function DashboardPage() {
                   </span>
                 </div>
                 <p className="mt-2.5 text-xs font-medium leading-relaxed text-primary-content/85 sm:text-sm">
-                  NexPay opère comme une passerelle directe sans rétention de fonds. Vos transferts transitent instantanément d’un compte à un autre sans stockage intermédiaire.
+                  NexPay vérifie chaque paiement côté serveur avant de traiter le versement.
                 </p>
               </div>
               <div className="mt-6 flex items-center gap-2 text-xs font-bold opacity-90">
                 <ShieldCheck className="size-4 shrink-0" />
-                <span>Zéro rétention de dépôts · Mode démonstration</span>
+                <span>Mode sandbox</span>
               </div>
             </div>
             <div className="absolute -right-8 -top-12 size-48 rounded-full border-[24px] border-white/10" />

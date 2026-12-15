@@ -1,4 +1,7 @@
 node_modules
+.env
+.env.*
+!.env.example
 .DS_Store
 dist
 dist-ssr
@@ -6,6 +9,7 @@ dist-ssr
 .env
 .env.*
 .nitro
+!.env.example
 .tanstack
 .wrangler
 .output

@@ -1,4 +1,5 @@
 import { bigint, boolean, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -38,7 +39,8 @@ export const account = pgTable(
     id: text("id").primaryKey(),
     accountId: text("account_id").notNull(),
     providerId: text("provider_id").notNull(),
-    issuer: text("issuer").notNull(),
+    // Better Auth 1.7.x does not write issuer for normal email/password accounts.
+    issuer: text("issuer"),
     userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
@@ -130,7 +132,7 @@ export const transaction = pgTable(
     currency: text("currency").default("XAF").notNull(),
     paymentMethodName: text("payment_method_name").notNull(),
     paymentMethodBadge: text("payment_method_badge").default("MTN").notNull(),
-    status: text("status").default("Terminée").notNull(),
+    status: text("status").default("created").notNull(),
     note: text("note"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
@@ -150,9 +152,12 @@ export const paymentTransaction = pgTable("payment_transaction", {
   transactionId: text("transaction_id").notNull().references(() => transaction.id, { onDelete: "cascade" }),
   provider: text("provider").notNull(),
   providerReference: text("provider_reference").unique(),
-  amount: integer("amount").notNull(),
+  amount: text("amount").notNull(),
   currency: text("currency").notNull(),
   status: text("status").notNull().default("pending"),
+  idempotencyKey: text("idempotency_key").default(sql`gen_random_uuid()::text`).notNull().unique(),
+  payoutReference: text("payout_reference"),
+  payoutIdempotencyKey: text("payout_idempotency_key").unique(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().$onUpdate(() => new Date()).notNull(),
 }, (table) => [index("payment_transaction_transaction_id_idx").on(table.transactionId)]).enableRLS();
@@ -164,6 +169,13 @@ export const waitlist = pgTable("waitlist", {
   id: uuid("id").defaultRandom().primaryKey(),
   email: text("email").notNull().unique(),
   country: text("country").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}).enableRLS();
+
+export const webhookEvent = pgTable("webhook_event", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull(),
+  eventId: text("event_id").notNull().unique(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }).enableRLS();
 

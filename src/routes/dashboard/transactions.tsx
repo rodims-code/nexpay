@@ -350,7 +350,7 @@ function TransactionsPage() {
                 </span>
               </div>
               <p className="mt-0.5 text-[11px] sm:text-xs leading-relaxed opacity-90">
-                Ces transactions sont des exemples simulés illustrant les cas d'usage réels Moneroo (succès, échec de versement, attente). Aucun fonds réel n'est engagé.
+                Ces transactions sont des exemples simulés pour le mode sandbox. Aucun fonds réel n'est engagé.
               </p>
             </div>
           </div>
@@ -537,7 +537,7 @@ function TransactionsPage() {
                               <p className="font-bold text-sm text-base-content">
                                 {formatAmount(tx.amount)} {tx.currency}
                               </p>
-                              <p className="text-[10px] text-base-content/50">via Moneroo (démo)</p>
+                              <p className="text-[10px] text-base-content/50">via SasPay (sandbox)</p>
                             </div>
                           </td>
                           <td>
