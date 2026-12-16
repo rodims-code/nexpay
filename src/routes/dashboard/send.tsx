@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { DashboardLayout } from '#/components/dashboard/dashboard-layout'
+import { PhoneInput } from '#/components/auth/PhoneInput'
 import {
   createPayment,
   getPaymentRoutes,
@@ -53,6 +54,9 @@ function SendPage() {
   const [sandbox, setSandbox] =
     useState<Awaited<ReturnType<typeof getSandboxData>>>(null)
   const [country, setCountry] = useState(paymentConfig.routes[0]?.country ?? '')
+  const [recipientCountry, setRecipientCountry] = useState(
+    paymentConfig.routes[1]?.country ?? paymentConfig.routes[0]?.country ?? '',
+  )
   const [network, setNetwork] = useState(paymentConfig.routes[0]?.network ?? '')
   const [recipientNetwork, setRecipientNetwork] = useState(
     paymentConfig.routes[0]?.network ?? '',
@@ -94,7 +98,7 @@ function SendPage() {
   const currency = route?.currency ?? ''
   const recipientRoutes = routes.filter(
     (item) =>
-      item.country === country &&
+      item.country === (transferMode === 'same' ? country : recipientCountry) &&
       (item.payout !== false ||
         (paymentConfig.environment === 'sandbox' && item.testOnly)),
   )
@@ -269,7 +273,13 @@ function SendPage() {
                       aria-label={content.from}
                       className="select select-bordered min-h-11 w-full rounded-xl bg-base-100"
                       value={country}
-                      onChange={(event) => setCountry(event.target.value)}
+                      onChange={(event) => {
+                        const nextCountry = event.target.value
+                        setCountry(nextCountry)
+                        if (transferMode === 'same') {
+                          setRecipientCountry(nextCountry)
+                        }
+                      }}
                     >
                       <option value="">{content.countryPlaceholder}</option>
                       {countries.map((item) => (
@@ -291,8 +301,16 @@ function SendPage() {
                     <select
                       aria-label={content.to}
                       className="select select-bordered min-h-11 w-full rounded-xl bg-base-100"
-                      value={country}
-                      onChange={(event) => setCountry(event.target.value)}
+                      value={
+                        transferMode === 'same' ? country : recipientCountry
+                      }
+                      onChange={(event) => {
+                        if (transferMode === 'same') {
+                          setCountry(event.target.value)
+                        } else {
+                          setRecipientCountry(event.target.value)
+                        }
+                      }}
                     >
                       <option value="">{content.countryPlaceholder}</option>
                       {countries.map((item) => (
@@ -313,19 +331,14 @@ function SendPage() {
                 <span className="label p-0">
                   <span className="label-text font-bold">{content.sender}</span>
                 </span>
-                <div className="join w-full">
-                  <input
-                    required
-                    aria-label={content.senderPlaceholder}
-                    autoComplete="tel"
-                    inputMode="tel"
-                    type="tel"
-                    placeholder={route?.country === 'CM' ? '+237 6…' : '+XXX …'}
-                    className="input input-bordered join-item min-h-11 min-w-0 flex-1 rounded-l-xl bg-base-100"
-                    value={senderPhone}
-                    onChange={(event) => setSenderPhone(event.target.value)}
-                  />
-                </div>
+                <PhoneInput
+                  id="sender-phone"
+                  name="senderPhone"
+                  countryCode={country}
+                  value={senderPhone}
+                  onChange={setSenderPhone}
+                  placeholder={content.senderPlaceholder}
+                />
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="form-control gap-1.5">
                     <span className="label p-0">
@@ -387,17 +400,16 @@ function SendPage() {
                     {content.recipient}
                   </span>
                 </span>
-                <input
-                  required
-                  list="recipient-options"
-                  aria-label={content.recipientPlaceholder}
-                  autoComplete="tel"
-                  inputMode="tel"
-                  type="tel"
-                  placeholder={content.recipientPlaceholder}
-                  className="input input-bordered min-h-11 rounded-xl bg-base-100"
+                <PhoneInput
+                  id="recipient-phone"
+                  name="recipientPhone"
+                  countryCode={
+                    transferMode === 'same' ? country : recipientCountry
+                  }
                   value={recipient}
-                  onChange={(event) => setRecipient(event.target.value)}
+                  onChange={setRecipient}
+                  list="recipient-options"
+                  placeholder={content.recipientPlaceholder}
                 />
                 <datalist id="recipient-options">
                   {contacts.map((item) => (

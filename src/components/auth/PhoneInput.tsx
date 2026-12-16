@@ -24,7 +24,12 @@ import fr from 'react-phone-number-input/locale/fr.json'
 import { SUPPORTED_COUNTRIES } from './mockAuth'
 
 // Re-export des utilitaires de validation pour vos schémas Zod ou fonctions d'auth
-export { isValidPhoneNumber, parsePhoneNumber, getCountryCallingCode, type CountryCode }
+export {
+  isValidPhoneNumber,
+  parsePhoneNumber,
+  getCountryCallingCode,
+  type CountryCode,
+}
 
 // Pays prioritaires épinglés en tête de liste (NexPay & partenaires fréquents)
 const PRIORITY_COUNTRY_CODES: CountryCode[] = [
@@ -67,6 +72,7 @@ export interface PhoneInputProps {
   id?: string
   name?: string
   autoFocus?: boolean
+  list?: string
   className?: string
 }
 
@@ -94,6 +100,7 @@ export function PhoneInput({
   id,
   name,
   autoFocus,
+  list,
   className = '',
 }: PhoneInputProps) {
   // Détection du mode : Unifié (E.164) ou Séparé (historique)
@@ -115,7 +122,8 @@ export function PhoneInput({
     return defaultCountry
   }, [propCountryCode, value, defaultCountry])
 
-  const [selectedCountry, setSelectedCountry] = useState<CountryCode>(initialCountry)
+  const [selectedCountry, setSelectedCountry] =
+    useState<CountryCode>(initialCountry)
   const [isOpen, setIsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const deferredSearch = useDeferredValue(searchQuery)
@@ -163,7 +171,7 @@ export function PhoneInput({
       }
       const countryName = frMap[code] || code
       const searchString = normalizeText(
-        `${countryName} ${code} ${callingCode} ${callingCode.replace('+', '')}`
+        `${countryName} ${code} ${callingCode} ${callingCode.replace('+', '')}`,
       )
 
       return {
@@ -243,7 +251,13 @@ export function PhoneInput({
     } catch {
       return raw
     }
-  }, [isUnifiedMode, value, propPhoneNumber, selectedCountry, currentCallingCode])
+  }, [
+    isUnifiedMode,
+    value,
+    propPhoneNumber,
+    selectedCountry,
+    currentCallingCode,
+  ])
 
   // Sélection d'un pays
   const handleSelectCountry = (country: CountryCode) => {
@@ -349,7 +363,7 @@ export function PhoneInput({
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setFocusedIndex((prev) =>
-        prev < filteredCountries.length - 1 ? prev + 1 : prev
+        prev < filteredCountries.length - 1 ? prev + 1 : prev,
       )
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
@@ -373,7 +387,9 @@ export function PhoneInput({
 
   useEffect(() => {
     if (isOpen && listRef.current) {
-      const activeElement = listRef.current.children[focusedIndex] as HTMLElement
+      const activeElement = listRef.current.children[
+        focusedIndex
+      ] as HTMLElement
       if (activeElement) {
         activeElement.scrollIntoView({ block: 'nearest' })
       }
@@ -432,6 +448,7 @@ export function PhoneInput({
           ref={phoneInputRef}
           id={id}
           name={name}
+          list={list}
           type="tel"
           inputMode="tel"
           autoComplete="tel-national"
