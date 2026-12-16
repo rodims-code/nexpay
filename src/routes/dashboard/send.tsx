@@ -7,14 +7,17 @@ import {
   FlaskConical,
   Loader2,
   RefreshCw,
-  Send,
   XCircle,
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { DashboardLayout } from '#/components/dashboard/dashboard-layout'
-import { createPayment, getSandboxData } from '#/lib/payments.functions'
+import {
+  createPayment,
+  getPaymentRoutes,
+  getSandboxData,
+} from '#/lib/payments.functions'
 import { getRecentRecipients } from '#/lib/transactions.functions'
-import { paymentConfig } from '#/server/payments/config'
+import { countryConfig, paymentConfig } from '#/server/payments/config'
 import { sendContent as content } from './send.content'
 
 export const Route = createFileRoute('/dashboard/send')({ component: SendPage })
@@ -37,6 +40,12 @@ function formatInput(value: string) {
   return decimals === undefined ? formatted : `${formatted},${decimals}`
 }
 
+function formatLimit(value: string) {
+  return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(
+    Number(value),
+  )
+}
+
 function SendPage() {
   const [contacts, setContacts] = useState<{ name: string; phone: string }[]>(
     [],
@@ -45,7 +54,15 @@ function SendPage() {
     useState<Awaited<ReturnType<typeof getSandboxData>>>(null)
   const [country, setCountry] = useState(paymentConfig.routes[0]?.country ?? '')
   const [network, setNetwork] = useState(paymentConfig.routes[0]?.network ?? '')
+  const [recipientNetwork, setRecipientNetwork] = useState(
+    paymentConfig.routes[0]?.network ?? '',
+  )
+  const [routes, setRoutes] = useState(paymentConfig.routes)
+  const [transferMode, setTransferMode] = useState<'same' | 'cross'>('same')
   const [senderPhone, setSenderPhone] = useState('')
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    crypto.randomUUID(),
+  )
   const [recipient, setRecipient] = useState('')
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
@@ -61,9 +78,11 @@ function SendPage() {
     getSandboxData()
       .then(setSandbox)
       .catch(() => {})
+    getPaymentRoutes()
+      .then(setRoutes)
+      .catch(() => {})
   }, [])
 
-  const routes = paymentConfig.routes
   const route =
     routes.find(
       (item) => item.country === country && item.network === network,
@@ -73,13 +92,28 @@ function SendPage() {
     [routes],
   )
   const currency = route?.currency ?? ''
-  const min = paymentConfig.minimumAmount
-  const max = paymentConfig.maximumAmount
+  const recipientRoutes = routes.filter(
+    (item) =>
+      item.country === country &&
+      (item.payout !== false ||
+        (paymentConfig.environment === 'sandbox' && item.testOnly)),
+  )
+  const min = route?.minimumAmount ?? paymentConfig.minimumAmount
+  const max = route?.maximumAmount ?? paymentConfig.maximumAmount
   const hasAmount = amount.length > 0
   const amountIsValid =
-    hasAmount && Number(amount) >= Number(min) && Number(amount) <= Number(max)
+    hasAmount &&
+    (!min || Number(amount) >= Number(min)) &&
+    (!max || Number(amount) <= Number(max))
   const formIsValid = Boolean(
-    route && senderPhone.trim() && recipient.trim() && amountIsValid,
+    transferMode === 'same' &&
+    Boolean(
+      route &&
+      recipientRoutes.some((item) => item.network === recipientNetwork) &&
+      senderPhone.trim() &&
+      recipient.trim() &&
+      amountIsValid,
+    ),
   )
   const helperText = !route
     ? content.chooseRoute
@@ -104,12 +138,14 @@ function SendPage() {
           recipientPhone: recipient,
           senderPhone,
           senderNetwork: network,
-          recipientNetwork: network,
+          recipientNetwork,
           country,
+          idempotencyKey,
         },
       })
       if (result.checkoutUrl) window.location.href = result.checkoutUrl
-      else setState('pending')
+      else
+        window.location.href = `/payment/return?paymentId=${encodeURIComponent(result.paymentId)}`
     } catch (submitError) {
       setState('failed')
       setError((submitError as Error).message || 'Paiement impossible')
@@ -143,6 +179,7 @@ function SendPage() {
             onClick={() => {
               setState('idle')
               setAmount('')
+              setIdempotencyKey(crypto.randomUUID())
             }}
           >
             {content.newTransfer}
@@ -175,20 +212,6 @@ function SendPage() {
         </div>
 
         <section className="rounded-[1.5rem] border border-base-300 bg-base-100 p-5 shadow-sm sm:p-7">
-          <div className="mb-6 flex items-start gap-3 border-b border-base-200 pb-5">
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-secondary/20 text-secondary-content">
-              <Send className="size-5" />
-            </div>
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-tight">
-                {content.title}
-              </h1>
-              <p className="mt-1 text-sm leading-5 text-base-content/60">
-                Choisissez un trajet et renseignez les informations.
-              </p>
-            </div>
-          </div>
-
           {error && (
             <div
               role="alert"
@@ -209,6 +232,32 @@ function SendPage() {
             </div>
           ) : (
             <form onSubmit={submit} className="space-y-6">
+              <div className="join w-full" aria-label="Type de trajet">
+                <button
+                  type="button"
+                  className={`btn join-item flex-1 rounded-l-xl ${transferMode === 'same' ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setTransferMode('same')}
+                >
+                  Même pays
+                </button>
+                <button
+                  type="button"
+                  className={`btn join-item flex-1 rounded-r-xl ${transferMode === 'cross' ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setTransferMode('cross')}
+                >
+                  Autre pays
+                </button>
+              </div>
+              {transferMode === 'cross' && (
+                <div
+                  role="status"
+                  className="alert alert-info rounded-2xl text-sm"
+                >
+                  Les trajets entre pays sont bientôt disponibles. La
+                  documentation SasPay ne confirme pas encore ce parcours pour
+                  votre compte.
+                </div>
+              )}
               <fieldset className="space-y-3">
                 <legend className="text-base font-bold">Trajet</legend>
                 <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
@@ -225,7 +274,11 @@ function SendPage() {
                       <option value="">{content.countryPlaceholder}</option>
                       {countries.map((item) => (
                         <option key={item.country} value={item.country}>
-                          {item.countryName ?? item.country}
+                          {item.countryName ??
+                            countryConfig[
+                              item.country as keyof typeof countryConfig
+                            ]?.name ??
+                            item.country}
                         </option>
                       ))}
                     </select>
@@ -244,7 +297,11 @@ function SendPage() {
                       <option value="">{content.countryPlaceholder}</option>
                       {countries.map((item) => (
                         <option key={item.country} value={item.country}>
-                          {item.countryName ?? item.country}
+                          {item.countryName ??
+                            countryConfig[
+                              item.country as keyof typeof countryConfig
+                            ]?.name ??
+                            item.country}
                         </option>
                       ))}
                     </select>
@@ -268,21 +325,60 @@ function SendPage() {
                     value={senderPhone}
                     onChange={(event) => setSenderPhone(event.target.value)}
                   />
-                  <select
-                    aria-label={content.network}
-                    className="select select-bordered join-item min-h-11 max-w-[45%] rounded-r-xl bg-base-100 text-xs sm:text-sm"
-                    value={network}
-                    onChange={(event) => setNetwork(event.target.value)}
-                  >
-                    {routes
-                      .filter((item) => item.country === country)
-                      .map((item) => (
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="form-control gap-1.5">
+                    <span className="label p-0">
+                      <span className="label-text text-xs font-semibold">
+                        Réseau expéditeur
+                      </span>
+                    </span>
+                    <select
+                      aria-label="Réseau de l’expéditeur"
+                      className="select select-bordered min-h-11 rounded-xl bg-base-100"
+                      value={network}
+                      onChange={(event) => setNetwork(event.target.value)}
+                    >
+                      {routes
+                        .filter(
+                          (item) =>
+                            item.country === country && item.payin !== false,
+                        )
+                        .map((item) => (
+                          <option key={item.network} value={item.network}>
+                            {item.networkName ?? item.network}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="form-control gap-1.5">
+                    <span className="label p-0">
+                      <span className="label-text text-xs font-semibold">
+                        Réseau destinataire
+                      </span>
+                    </span>
+                    <select
+                      aria-label="Réseau du destinataire"
+                      className="select select-bordered min-h-11 rounded-xl bg-base-100"
+                      value={recipientNetwork}
+                      onChange={(event) =>
+                        setRecipientNetwork(event.target.value)
+                      }
+                      disabled={recipientRoutes.length === 0}
+                    >
+                      {recipientRoutes.map((item) => (
                         <option key={item.network} value={item.network}>
                           {item.networkName ?? item.network}
                         </option>
                       ))}
-                  </select>
+                    </select>
+                  </label>
                 </div>
+                {recipientRoutes.length === 0 && (
+                  <p className="text-xs text-warning">
+                    Aucun réseau de versement disponible pour ce trajet.
+                  </p>
+                )}
               </label>
 
               <label className="form-control gap-2">
@@ -335,11 +431,17 @@ function SendPage() {
                     }
                   />
                   <span className="join-item flex min-h-16 items-center rounded-r-xl border border-l-0 border-base-300 bg-base-200 px-3 text-sm font-bold text-base-content/65">
-                    {currency || '—'}
+                    {currency === 'XOF' || currency === 'XAF'
+                      ? 'FCFA'
+                      : currency || '—'}
                   </span>
                 </div>
                 <span className="label px-0 pt-1 text-xs text-base-content/50">
-                  Min. {min} · Max. {max} {currency}
+                  {min && Number(min) > 0
+                    ? `Minimum : ${formatLimit(min)} `
+                    : ''}
+                  {max ? `Maximum : ${formatLimit(max)} ` : ''}
+                  {currency === 'XOF' || currency === 'XAF' ? 'FCFA' : currency}
                 </span>
               </label>
 

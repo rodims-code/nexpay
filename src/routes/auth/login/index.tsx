@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { createFileRoute, useNavigate, Link } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { AuthLayout } from '#/components/auth/AuthLayout'
 import { AuthCard } from '#/components/auth/AuthCard'
 import { PhoneInput } from '#/components/auth/PhoneInput'

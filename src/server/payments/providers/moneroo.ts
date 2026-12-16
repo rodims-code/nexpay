@@ -1,4 +1,4 @@
- /**
+/**
  * Rôle : adaptateur Moneroo — seul fichier de l'application qui connaît
  *        l'API HTTP Moneroo, son format de réponse et la mécanique de signature.
  * Parcours : il est invoqué par create-payment.ts (initialisation et vérification)
@@ -16,7 +16,12 @@
  *     Si les signatures ne concordent pas en production, essayez JSON.stringify(JSON.parse(rawBody)).
  */
 import crypto from 'node:crypto'
-import type { PaymentInput, PaymentProvider, PaymentStatus, VerifiedPayment } from '../types.ts'
+import type {
+  PaymentInput,
+  PaymentProvider,
+  PaymentStatus,
+  VerifiedPayment,
+} from '../types.ts'
 
 const isSandbox = process.env.PAYMENTS_ENV === 'sandbox'
 
@@ -62,7 +67,11 @@ async function readData(response: Response): Promise<Record<string, unknown>> {
     body = JSON.parse(raw)
   } catch {
     // corps non JSON : on garde un extrait pour le diagnostic
-    console.error('[moneroo] réponse non JSON', response.status, raw.slice(0, 300))
+    console.error(
+      '[moneroo] réponse non JSON',
+      response.status,
+      raw.slice(0, 300),
+    )
     throw new Error(`Moneroo response is not JSON: ${response.status}`)
   }
 
@@ -155,10 +164,7 @@ export const monerooProvider: PaymentProvider = {
 
     // La réponse contient data.status (string) et data.amount (number).
     // data.currency est un objet { code: string } selon l'exemple de réponse de la doc.
-    if (
-      typeof data.status !== 'string' ||
-      typeof data.amount !== 'number'
-    ) {
+    if (typeof data.status !== 'string' || typeof data.amount !== 'number') {
       throw new Error('Moneroo returned an invalid verification response')
     }
 
@@ -180,7 +186,7 @@ export const monerooProvider: PaymentProvider = {
 
     return {
       status: mapStatus(data.status),
-      amount: data.amount,
+      amount: data.amount.toFixed(2),
       currency: currencyCode,
     }
   },
@@ -202,7 +208,8 @@ export const monerooProvider: PaymentProvider = {
     const signature = headers.get('x-moneroo-signature')
 
     // Risque évité : accepter un appel sans secret configuré (mauvaise config côté NexPay).
-    if (!webhookSecret) throw new Error('MONEROO_WEBHOOK_SECRET is not configured')
+    if (!webhookSecret)
+      throw new Error('MONEROO_WEBHOOK_SECRET is not configured')
 
     // Risque évité : accepter un webhook sans header de signature (appel non signé).
     if (!signature) throw new Error('Missing x-moneroo-signature header')
@@ -227,7 +234,12 @@ export const monerooProvider: PaymentProvider = {
     // Parser le payload seulement après validation de la signature.
     const event = JSON.parse(rawBody) as {
       event?: string
-      data?: { id?: unknown; status?: unknown; amount?: unknown; currency?: unknown }
+      data?: {
+        id?: unknown
+        status?: unknown
+        amount?: unknown
+        currency?: unknown
+      }
     }
 
     // Risque évité : un payload malformé ne provoque pas une mise à jour silencieuse.
@@ -241,6 +253,16 @@ export const monerooProvider: PaymentProvider = {
     return {
       providerReference: event.data.id,
       status: mapStatus(event.data.status),
+      eventId: `${event.data.id}:${event.data.status}`,
     }
+  },
+  async initiatePayout() {
+    throw new Error('Fournisseur de versement désactivé')
+  },
+  async verifyPayout() {
+    throw new Error('Fournisseur de versement désactivé')
+  },
+  async getRates() {
+    return []
   },
 }

@@ -18,6 +18,7 @@ export interface PaymentInput {
   customer: { email: string; firstName: string; lastName: string; phone: string }
   metadata: Record<string, string>
   idempotencyKey: string
+  returnUrl?: string
 }
 
 export interface VerifiedPayment {
