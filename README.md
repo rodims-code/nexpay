@@ -2,6 +2,18 @@
 
 # 💸 NexPay
 
+## SasPay sandbox
+
+Le fournisseur actif est SasPay en mode sandbox. Les appels sont effectués exclusivement par le serveur. Copiez `.env.example` vers `.env` et renseignez `SASPAY_API_KEY`, `SASPAY_WEBHOOK_SECRET`, `SASPAY_ROUTES` et les limites de montant obtenues depuis votre compte SasPay. Ne committez jamais `.env`.
+
+Pour une base NexPay existante créée avec `drizzle-kit push`, utilisez `npm run db:push`. `npm run db:migrate` est réservé à une base dont l’historique Drizzle a été initialisé et appliqué depuis zéro ; il ne faut pas l’utiliser sur une base existante sans journal de migrations.
+
+Le webhook local est `/api/webhooks/saspay`. Pour tester les webhooks, exposez le port 3001 avec un tunnel HTTPS (par exemple ngrok ou Cloudflare Tunnel), puis déclarez l’URL publique dans le tableau de bord SasPay. Le polling de vérification reste disponible pour localhost.
+
+Les retraits en mode LIVE exigent que l’IP du serveur soit ajoutée à la whitelist SasPay. Cette application reste volontairement en sandbox et ne tente pas de passer en LIVE.
+
+Avant la production, remplacez la clé `sk_test_` par `sk_live_`, le secret de webhook sandbox par celui du marchand LIVE, l’URL de base par celle du compte LIVE et configurez l’IP serveur autorisée. Vérifiez aussi les pays, réseaux, devises, tarifs et minimums renvoyés par votre compte.
+
 ### Move Money. Connect Africa.
 
 A modern payment platform designed to simplify local and cross-border payments across Africa.

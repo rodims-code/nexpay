@@ -275,7 +275,7 @@ function PaymentMethodsPage() {
                 Aucun moyen de paiement enregistré
               </h3>
               <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-base-content/60 sm:text-sm">
-                Ajoutez dès maintenant votre numéro MTN Mobile Money, Airtel Money ou votre carte bancaire pour initier des transferts instantanés.
+                Ajoutez votre numéro Mobile Money pour initier un transfert.
               </p>
               <button
                 onClick={() => setIsAddOpen(true)}
@@ -357,7 +357,7 @@ function PaymentMethodsPage() {
           <ShieldCheck className="size-5 shrink-0 text-primary" />
           <div className="text-xs leading-relaxed text-base-content/75 sm:text-sm">
             <span className="font-bold text-base-content block mb-0.5">
-              Passerelle directe sans rétention
+                Paiements traités par SasPay
             </span>
             Vos données de paiement servent uniquement de lien direct vers votre opérateur lors de vos transferts. NexPay n’héberge aucun fonds.
           </div>

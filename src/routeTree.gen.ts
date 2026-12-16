@@ -28,7 +28,7 @@ import { Route as DashboardSettingsRouteImport } from './routes/dashboard/settin
 import { Route as DashboardTransactionsRouteImport } from './routes/dashboard/transactions'
 import { Route as PaymentReturnRouteImport } from './routes/payment/return'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
-import { Route as ApiWebhooksMonerooRouteImport } from './routes/api/webhooks/moneroo'
+import { Route as ApiWebhooksSaspayRouteImport } from './routes/api/webhooks/saspay'
 import { Route as AuthForgotPasswordIndexRouteImport } from './routes/auth/forgot-password/index'
 import { Route as AuthLoginIndexRouteImport } from './routes/auth/login/index'
 import { Route as AuthRegisterIndexRouteImport } from './routes/auth/register/index'
@@ -132,9 +132,9 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiWebhooksMonerooRoute = ApiWebhooksMonerooRouteImport.update({
-  id: '/api/webhooks/moneroo',
-  path: '/api/webhooks/moneroo',
+const ApiWebhooksSaspayRoute = ApiWebhooksSaspayRouteImport.update({
+  id: '/api/webhooks/saspay',
+  path: '/api/webhooks/saspay',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthForgotPasswordIndexRoute = AuthForgotPasswordIndexRouteImport.update({
@@ -193,7 +193,7 @@ export interface FileRoutesByFullPath {
   '/payment/return': typeof PaymentReturnRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/webhooks/moneroo': typeof ApiWebhooksMonerooRoute
+  '/api/webhooks/saspay': typeof ApiWebhooksSaspayRoute
   '/auth/register/country': typeof AuthRegisterCountryRoute
   '/auth/register/personal': typeof AuthRegisterPersonalRoute
   '/auth/register/phone': typeof AuthRegisterPhoneRoute
@@ -220,7 +220,7 @@ export interface FileRoutesByTo {
   '/payment/return': typeof PaymentReturnRoute
   '/dashboard': typeof DashboardIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/webhooks/moneroo': typeof ApiWebhooksMonerooRoute
+  '/api/webhooks/saspay': typeof ApiWebhooksSaspayRoute
   '/auth/register/country': typeof AuthRegisterCountryRoute
   '/auth/register/personal': typeof AuthRegisterPersonalRoute
   '/auth/register/phone': typeof AuthRegisterPhoneRoute
@@ -250,7 +250,7 @@ export interface FileRoutesById {
   '/payment/return': typeof PaymentReturnRoute
   '/dashboard/': typeof DashboardIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
-  '/api/webhooks/moneroo': typeof ApiWebhooksMonerooRoute
+  '/api/webhooks/saspay': typeof ApiWebhooksSaspayRoute
   '/auth/register/country': typeof AuthRegisterCountryRoute
   '/auth/register/personal': typeof AuthRegisterPersonalRoute
   '/auth/register/phone': typeof AuthRegisterPhoneRoute
@@ -281,7 +281,7 @@ export interface FileRouteTypes {
     | '/payment/return'
     | '/dashboard/'
     | '/api/auth/$'
-    | '/api/webhooks/moneroo'
+    | '/api/webhooks/saspay'
     | '/auth/register/country'
     | '/auth/register/personal'
     | '/auth/register/phone'
@@ -308,7 +308,7 @@ export interface FileRouteTypes {
     | '/payment/return'
     | '/dashboard'
     | '/api/auth/$'
-    | '/api/webhooks/moneroo'
+    | '/api/webhooks/saspay'
     | '/auth/register/country'
     | '/auth/register/personal'
     | '/auth/register/phone'
@@ -337,7 +337,7 @@ export interface FileRouteTypes {
     | '/payment/return'
     | '/dashboard/'
     | '/api/auth/$'
-    | '/api/webhooks/moneroo'
+    | '/api/webhooks/saspay'
     | '/auth/register/country'
     | '/auth/register/personal'
     | '/auth/register/phone'
@@ -361,7 +361,7 @@ export interface RootRouteChildren {
   AuthRegisterRoute: typeof AuthRegisterRouteWithChildren
   PaymentReturnRoute: typeof PaymentReturnRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
-  ApiWebhooksMonerooRoute: typeof ApiWebhooksMonerooRoute
+  ApiWebhooksSaspayRoute: typeof ApiWebhooksSaspayRoute
   AuthForgotPasswordIndexRoute: typeof AuthForgotPasswordIndexRoute
   AuthLoginIndexRoute: typeof AuthLoginIndexRoute
 }
@@ -501,11 +501,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/webhooks/moneroo': {
-      id: '/api/webhooks/moneroo'
-      path: '/api/webhooks/moneroo'
-      fullPath: '/api/webhooks/moneroo'
-      preLoaderRoute: typeof ApiWebhooksMonerooRouteImport
+    '/api/webhooks/saspay': {
+      id: '/api/webhooks/saspay'
+      path: '/api/webhooks/saspay'
+      fullPath: '/api/webhooks/saspay'
+      preLoaderRoute: typeof ApiWebhooksSaspayRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/forgot-password/': {
@@ -616,7 +616,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRegisterRoute: AuthRegisterRouteWithChildren,
   PaymentReturnRoute: PaymentReturnRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
-  ApiWebhooksMonerooRoute: ApiWebhooksMonerooRoute,
+  ApiWebhooksSaspayRoute: ApiWebhooksSaspayRoute,
   AuthForgotPasswordIndexRoute: AuthForgotPasswordIndexRoute,
   AuthLoginIndexRoute: AuthLoginIndexRoute,
 }

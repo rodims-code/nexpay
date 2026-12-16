@@ -1,760 +1,576 @@
-/**
- * Rôle : page d'envoi de fonds /dashboard/send.
- * Parcours : l'utilisateur saisit un destinataire et un montant, puis est
- *            redirigé vers Moneroo pour payer. Le statut final arrive via
- *            webhook ou /payment/return.
- * Échec : si createPayment échoue (réseau, validation, Moneroo), le message
- *         d'erreur s'affiche sous la barre de navigation, sans perte des données.
- *
- * En sandbox : toute la page est en USD (pas de XAF).
- *              Un panneau "Mode test" affiche les numéros de test Moneroo.
- *              TODO : conversion XAF/USD à définir avant le live.
- */
 import { createFileRoute, Link } from '@tanstack/react-router'
 import {
   ArrowLeft,
   ArrowRight,
-  ClipboardCopy,
-  Check,
-  FlaskConical,
-  LockKeyhole,
-  Phone,
-  Send,
-  ShieldCheck,
-  User,
-  UserX,
   CheckCircle2,
+  ChevronDown,
+  FlaskConical,
+  Loader2,
+  RefreshCw,
+  XCircle,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { DashboardLayout } from '#/components/dashboard/dashboard-layout'
+import { PhoneInput } from '#/components/auth/PhoneInput'
+import {
+  createPayment,
+  getPaymentRoutes,
+  getSandboxData,
+} from '#/lib/payments.functions'
 import { getRecentRecipients } from '#/lib/transactions.functions'
-import { createPayment, getSandboxData } from '#/lib/payments.functions'
-import type {
-  PaymentTestNumber,
-  PayoutTestNumber,
-} from '#/server/payments/sandbox-data'
+import { countryConfig, paymentConfig } from '#/server/payments/config'
+import { sendContent as content } from './send.content'
 
-export const Route = createFileRoute('/dashboard/send')({
-  component: SendPage,
-})
+export const Route = createFileRoute('/dashboard/send')({ component: SendPage })
 
-// Montants rapides en USD pour le sandbox (1, 5, 10, 25, 50, 100).
-const QUICK_AMOUNTS_USD = [100, 200, 300, 400, 500]
-
-function formatUSD(num: number): string {
+function formatMoney(value: string, currency: string) {
+  if (!value) return `0,00 ${currency}`
   return new Intl.NumberFormat('fr-FR', {
     style: 'currency',
-    currency: 'USD',
+    currency,
+    minimumFractionDigits: 2,
+  }).format(Number(value))
+}
+
+function formatInput(value: string) {
+  if (!value) return ''
+  const [integer, decimals] = value.split('.')
+  const formatted = new Intl.NumberFormat('fr-FR', {
     maximumFractionDigits: 0,
-  }).format(num)
+  }).format(Number(integer || 0))
+  return decimals === undefined ? formatted : `${formatted},${decimals}`
 }
 
-function formatNumber(num: number): string {
-  return new Intl.NumberFormat('fr-FR').format(num)
-}
-
-function getInitials(name: string) {
-  return name
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2)
-}
-
-const AVATAR_COLORS = [
-  'bg-blue-100 text-blue-700',
-  'bg-emerald-100 text-emerald-700',
-  'bg-purple-100 text-purple-700',
-  'bg-orange-100 text-orange-700',
-  'bg-pink-100 text-pink-700',
-  'bg-indigo-100 text-indigo-700',
-]
-
-// ─── Sous-composant : tableau de numéros de test avec bouton Copier ───────────
-
-/**
- * Pourquoi : isoler l'affichage des numéros de test pour ne pas alourdir
- * le composant principal. La copie via navigator.clipboard est gérée localement.
- */
-function TestNumberTable({
-  rows,
-  valueKey,
-  onPrefill,
-  prefillLabel = 'Utiliser',
-}: {
-  rows: (PaymentTestNumber | PayoutTestNumber)[]
-  valueKey: 'phone' | 'accountNumber'
-  onPrefill?: (value: string) => void
-  prefillLabel?: string
-}) {
-  const [copied, setCopied] = useState<string | null>(null)
-const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-// Nettoyage du timer au démontage
-useEffect(() => {
-  return () => {
-    if (timer.current) clearTimeout(timer.current)
-  }
-}, [])
-
-const copy = async (val: string) => {
-  try {
-    await navigator.clipboard.writeText(val)
-    setCopied(val)
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => setCopied(null), 1500)
-  } catch {
-    /* clipboard indisponible (http, permissions) : on ignore */
-  }
-}
-  return (
-    <ul className="menu menu-sm w-full gap-1 p-0">
-      {rows.map((row) => {
-        const val =
-          valueKey === 'phone'
-            ? (row as PaymentTestNumber).phone
-            : (row as PayoutTestNumber).accountNumber
-        const isCopied = copied === val
-
-        return (
-          <li key={val} className="m-0">
-            <div className="flex items-center justify-between gap-2 rounded-box bg-base-200/50 px-3 py-2 hover:bg-base-200">
-              {/* Numéro + résultat attendu */}
-              <div className="min-w-0 space-y-0.5">
-                <p className="truncate font-mono text-xs font-semibold">{val}</p>
-                <p className="truncate text-[11px] text-base-content/60">
-                  {row.label}
-                </p>
-              </div>
-
-              {/* Actions */}
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => copy(val)}
-                  className={`btn btn-square btn-ghost btn-xs ${
-                    isCopied ? 'text-success' : ''
-                  }`}
-                  aria-label={isCopied ? 'Copié' : `Copier ${val}`}
-                  title={isCopied ? 'Copié !' : 'Copier'}
-                >
-                  {isCopied ? (
-                    <Check className="size-3.5" />
-                  ) : (
-                    <ClipboardCopy className="size-3.5" />
-                  )}
-                </button>
-
-                {onPrefill && (
-                  <button
-                    type="button"
-                    onClick={() => onPrefill(val)}
-                    className="btn btn-primary btn-outline btn-xs"
-                    aria-label={`${prefillLabel} ${val}`}
-                  >
-                    {prefillLabel}
-                  </button>
-                )}
-              </div>
-            </div>
-          </li>
-        )
-      })}
-    </ul>
+function formatLimit(value: string) {
+  return new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(
+    Number(value),
   )
 }
 
-// ─── Composant principal ──────────────────────────────────────────────────────
-
 function SendPage() {
-  const [recentRecipients, setRecentRecipients] = useState<{ name: string; phone: string }[]>([])
-  const [loadingRecipients, setLoadingRecipients] = useState(true)
-  const [submitError, setSubmitError] = useState<string | null>(null)
-
-  const [recipientType, setRecipientType] = useState<'contact' | 'custom'>('contact')
-  const [selectedRecipientPhone, setSelectedRecipientPhone] = useState('')
-  const [customName, setCustomName] = useState('')
-  const [customPhone, setCustomPhone] = useState('')
-  const [amountStr, setAmountStr] = useState('10')
-  const [note, setNote] = useState('')
-  const [isSubmitting, setIsSubmitting] = useState(false)
-
-  // Données sandbox : null si PAYMENTS_ENV !== 'sandbox' (décision côté serveur).
-  const [sandboxData, setSandboxData] = useState<Awaited<ReturnType<typeof getSandboxData>> | null>(null)
-  const isSandbox = sandboxData !== null
-
-  useEffect(() => {
-    getSandboxData().then(setSandboxData).catch(() => {})
-  }, [])
+  const [contacts, setContacts] = useState<{ name: string; phone: string }[]>(
+    [],
+  )
+  const [sandbox, setSandbox] =
+    useState<Awaited<ReturnType<typeof getSandboxData>>>(null)
+  const [country, setCountry] = useState(paymentConfig.routes[0]?.country ?? '')
+  const [recipientCountry, setRecipientCountry] = useState(
+    paymentConfig.routes[1]?.country ?? paymentConfig.routes[0]?.country ?? '',
+  )
+  const [network, setNetwork] = useState(paymentConfig.routes[0]?.network ?? '')
+  const [recipientNetwork, setRecipientNetwork] = useState(
+    paymentConfig.routes[0]?.network ?? '',
+  )
+  const [routes, setRoutes] = useState(paymentConfig.routes)
+  const [transferMode, setTransferMode] = useState<'same' | 'cross'>('same')
+  const [senderPhone, setSenderPhone] = useState('')
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    crypto.randomUUID(),
+  )
+  const [recipient, setRecipient] = useState('')
+  const [amount, setAmount] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [state, setState] = useState<'idle' | 'pending' | 'success' | 'failed'>(
+    'idle',
+  )
+  const [error, setError] = useState('')
 
   useEffect(() => {
     getRecentRecipients()
-      .then((data) => {
-        setRecentRecipients(data)
-        if (data.length > 0) setSelectedRecipientPhone(data[0].phone)
-      })
+      .then(setContacts)
       .catch(() => {})
-      .finally(() => setLoadingRecipients(false))
+    getSandboxData()
+      .then(setSandbox)
+      .catch(() => {})
+    getPaymentRoutes()
+      .then(setRoutes)
+      .catch(() => {})
   }, [])
 
-  const activeRecipient = recentRecipients.find((r) => r.phone === selectedRecipientPhone)
-  const recipientName =
-    recipientType === 'contact'
-      ? activeRecipient?.name || 'Destinataire'
-      : customName.trim() || 'Destinataire direct'
-  const recipientPhone =
-    recipientType === 'contact' ? activeRecipient?.phone || '' : customPhone.trim()
+  const route =
+    routes.find(
+      (item) => item.country === country && item.network === network,
+    ) ?? routes[0]
+  const countries = useMemo(
+    () => [...new Map(routes.map((item) => [item.country, item])).values()],
+    [routes],
+  )
+  const currency = route?.currency ?? ''
+  const recipientRoutes = routes.filter(
+    (item) =>
+      item.country === (transferMode === 'same' ? country : recipientCountry) &&
+      (item.payout !== false ||
+        (paymentConfig.environment === 'sandbox' && item.testOnly)),
+  )
+  const min = route?.minimumAmount ?? paymentConfig.minimumAmount
+  const max = route?.maximumAmount ?? paymentConfig.maximumAmount
+  const hasAmount = amount.length > 0
+  const amountIsValid =
+    hasAmount &&
+    (!min || Number(amount) >= Number(min)) &&
+    (!max || Number(amount) <= Number(max))
+  const formIsValid = Boolean(
+    transferMode === 'same' &&
+    Boolean(
+      route &&
+      recipientRoutes.some((item) => item.network === recipientNetwork) &&
+      senderPhone.trim() &&
+      recipient.trim() &&
+      amountIsValid,
+    ),
+  )
+  const helperText = !route
+    ? content.chooseRoute
+    : !amountIsValid
+      ? content.enterAmount
+      : !senderPhone.trim() || !recipient.trim()
+        ? content.fillFields
+        : ''
 
-  // En sandbox, tout est en USD — montant entier, minimum 100, maximum 10 000.
-  const rawAmount = parseInt(amountStr.replace(/\D/g, '') || '0', 10)
-  // NOTE : frais affichés à titre indicatif seulement. Le montant final est calculé
-  // côté serveur (paymentConfig.fixedFee = 0 en sandbox — voir src/server/payments/config.ts).
-  const displayFee = 0
-  const displayTotal = rawAmount + displayFee
-  const currency = isSandbox
-    ? (sandboxData?.config.currency ?? 'USD')
-    : 'USD' // TODO : utiliser la devise live depuis paymentConfig
-
-  const minAmount = isSandbox ? 100 : 1
-  const quickAmounts = QUICK_AMOUNTS_USD
-
-  const handleAmountChange = (val: string) => {
-    setAmountStr(val.replace(/\D/g, ''))
-  }
-
-  /**
-   * Pourquoi : pré-remplir le numéro de téléphone du destinataire avec un numéro
-   * de test payout. Cela bascule automatiquement en mode "Nouveau numéro" pour
-   * que le champ soit visible et modifiable.
-   */
-  const prefillPayoutNumber = (accountNumber: string) => {
-    setRecipientType('custom')
-    setCustomPhone(accountNumber)
-  }
-
-  /**
-   * Pourquoi : on appelle createPayment (server function) qui crée le transfert
-   * en 'awaiting_payment', appelle Moneroo, et retourne checkoutUrl.
-   * On redirige vers Moneroo — le statut final arrive via webhook ou /payment/return.
-   */
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSubmitError(null)
-    if (rawAmount < minAmount) return
-
-    setIsSubmitting(true)
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    setState('pending')
     try {
       const result = await createPayment({
         data: {
-          amount: rawAmount,
-          recipientName,
-          recipientPhone: recipientPhone || 'Non spécifié',
-          note: note.trim() || undefined,
+          amount,
+          recipientName:
+            contacts.find((item) => item.phone === recipient)?.name ??
+            'Nouveau numéro',
+          recipientPhone: recipient,
+          senderPhone,
+          senderNetwork: network,
+          recipientNetwork,
+          country,
+          idempotencyKey,
         },
       })
-
-      // Redirection vers Moneroo. Le retour se fait sur /payment/return?paymentId=...
-      window.location.href = result.checkoutUrl
-    } catch (err) {
-      setSubmitError((err as Error).message || 'Une erreur est survenue. Veuillez réessayer.')
-      setIsSubmitting(false)
+      if (result.checkoutUrl) window.location.href = result.checkoutUrl
+      else
+        window.location.href = `/payment/return?paymentId=${encodeURIComponent(result.paymentId)}`
+    } catch (submitError) {
+      setState('failed')
+      setError((submitError as Error).message || 'Paiement impossible')
+      setLoading(false)
     }
   }
 
-  const noRecipients = !loadingRecipients && recentRecipients.length === 0
+  if (state === 'pending' && loading) {
+    return (
+      <DashboardLayout title={content.title}>
+        <StatusPanel
+          icon={<Loader2 className="size-8 animate-spin text-primary" />}
+          title={content.pending}
+          text="Ne fermez pas cette fenêtre."
+        />
+      </DashboardLayout>
+    )
+  }
+
+  if (state === 'success') {
+    return (
+      <DashboardLayout title={content.title}>
+        <StatusPanel
+          icon={<CheckCircle2 className="size-8 text-success" />}
+          title={content.success}
+          text={`${formatMoney(amount, currency)} · ${recipient}`}
+        >
+          <button
+            type="button"
+            className="btn btn-primary w-full"
+            onClick={() => {
+              setState('idle')
+              setAmount('')
+              setIdempotencyKey(crypto.randomUUID())
+            }}
+          >
+            {content.newTransfer}
+          </button>
+          <Link to="/dashboard/transactions" className="btn btn-ghost w-full">
+            {content.viewTransaction}
+          </Link>
+        </StatusPanel>
+      </DashboardLayout>
+    )
+  }
 
   return (
-    <DashboardLayout
-      title="Envoyer de l'argent"
-      eyebrow="Passerelle instantanée · Transfert direct"
-    >
-      <div className="mx-auto max-w-5xl space-y-6 pb-12">
-        {/* Navigation back */}
-        <div className="flex items-center justify-between">
+    <DashboardLayout title={content.title}>
+      <div className="mx-auto w-full max-w-[36rem] space-y-4 pb-8">
+        <div className="flex items-center justify-between gap-3">
           <Link
             to="/dashboard"
-            className="btn btn-ghost btn-sm gap-2 rounded-full px-3 text-base-content/70 hover:text-base-content"
+            className="btn btn-ghost btn-sm rounded-xl px-2 text-base-content/65"
           >
             <ArrowLeft className="size-4" />
-            <span>Retour au tableau de bord</span>
+            {content.back}
           </Link>
-          <div className="hidden items-center gap-2 text-xs font-bold text-base-content/50 sm:flex">
-            <ShieldCheck className="size-4 text-primary" />
-            <span>Passerelle directe sécurisée</span>
-          </div>
-        </div>
-
-{/* ── Bandeau Mode test (sandbox uniquement) ── */}
-{isSandbox && sandboxData && (
-  <div className="collapse collapse-arrow rounded-box border border-warning/40 bg-warning/10">
-    <input type="checkbox" aria-label="Afficher les numéros de test" />
-
-    {/* Résumé toujours visible */}
-    <div className="collapse-title flex flex-wrap items-center gap-x-3 gap-y-1 pr-10">
-      <FlaskConical className="size-5 shrink-0 text-warning" />
-      <span className="text-sm font-bold">Mode test</span>
-      <span className="badge badge-warning badge-sm">
-        {sandboxData.config.currency}
-      </span>
-      <span className="text-xs text-base-content/60">
-        Aucun argent réel · Voir les numéros de test
-      </span>
-    </div>
-
-    {/* Contenu déplié */}
-    <div className="collapse-content space-y-4">
-      {/* Explication courte en 2 étapes */}
-      <ul className="steps steps-vertical sm:steps-horizontal w-full text-xs">
-        <li className="step step-warning">
-          <span className="text-left sm:text-center">
-            Vous payez
-            <span className="block text-base-content/60">
-              numéro saisi sur Moneroo
+          {sandbox && (
+            <span className="badge badge-warning badge-outline gap-1.5 text-[11px]">
+              <FlaskConical className="size-3" />
+              {content.testMode}
             </span>
-          </span>
-        </li>
-        <li className="step step-warning">
-          <span className="text-left sm:text-center">
-            Le destinataire reçoit
-            <span className="block text-base-content/60">
-              numéro de ce formulaire
-            </span>
-          </span>
-        </li>
-      </ul>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        {/* ① Paiement */}
-        <div className="card card-border bg-base-100">
-          <div className="card-body gap-2 p-3 sm:p-4">
-            <h3 className="card-title text-sm">
-              <span className="badge badge-warning badge-sm">1</span>
-              Numéros de paiement
-            </h3>
-            <p className="text-xs text-base-content/60">
-              À saisir sur la page Moneroo.
-            </p>
-            <div className="overflow-x-auto">
-              <TestNumberTable
-                rows={sandboxData.paymentNumbers}
-                valueKey="phone"
-              />
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* ② Payout */}
-        <div className="card card-border bg-base-100">
-          <div className="card-body gap-2 p-3 sm:p-4">
-            <h3 className="card-title text-sm">
-              <span className="badge badge-warning badge-sm">2</span>
-              Numéros de payout
-            </h3>
-            <p className="text-xs text-base-content/60">
-              Cliquez sur « Utiliser » pour remplir le destinataire.
-            </p>
-            <div className="overflow-x-auto">
-              <TestNumberTable
-                rows={sandboxData.payoutNumbers}
-                valueKey="accountNumber"
-                onPrefill={prefillPayoutNumber}
-                prefillLabel="Utiliser"
-              />
+        <section className="rounded-[1.5rem] border border-base-300 bg-base-100 p-5 shadow-sm sm:p-7">
+          {error && (
+            <div
+              role="alert"
+              aria-live="polite"
+              className="alert alert-error mb-5 rounded-2xl py-3 text-sm"
+            >
+              <XCircle className="size-4 shrink-0" />
+              <span>{error}</span>
             </div>
-            <div role="alert" className="alert alert-warning alert-soft py-2 text-xs">
-              <span>L'ordre échec / attente est inversé par rapport au paiement.</span>
+          )}
+
+          {routes.length === 0 ? (
+            <div
+              role="status"
+              className="alert alert-warning rounded-2xl text-sm"
+            >
+              {content.unavailable}
             </div>
-          </div>
-        </div>
-      </div>
-
-      <p className="text-xs text-base-content/50">
-        Le payout n'est pas encore implémenté : affichage seul.
-      </p>
-    </div>
-  </div>
-)}
-
-        {/* Message d'erreur si createPayment échoue */}
-        {submitError && (
-          <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {submitError}
-          </div>
-        )}
-
-        <div className="grid gap-8 lg:grid-cols-[1.25fr_0.95fr] lg:items-start">
-          {/* Form Column */}
-          <div className="space-y-6 rounded-[2.5rem] border border-base-200/80 bg-base-100 p-6 shadow-xl shadow-base-content/5 sm:p-8">
-            <div className="border-b border-base-200 pb-5">
-              <div className="flex items-center gap-3">
-                <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/15 text-primary">
-                  <Send className="size-6" />
-                </div>
-                <div>
-                  <h2 className="font-display text-2xl font-bold tracking-tight">
-                    Nouveau transfert
-                  </h2>
-                  <p className="text-xs text-base-content/55 sm:text-sm">
-                    Envoyez des fonds directement sans rechargement préalable.
-                  </p>
-                </div>
+          ) : (
+            <form onSubmit={submit} className="space-y-6">
+              <div className="join w-full" aria-label="Type de trajet">
+                <button
+                  type="button"
+                  className={`btn join-item flex-1 rounded-l-xl ${transferMode === 'same' ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setTransferMode('same')}
+                >
+                  Même pays
+                </button>
+                <button
+                  type="button"
+                  className={`btn join-item flex-1 rounded-r-xl ${transferMode === 'cross' ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setTransferMode('cross')}
+                >
+                  Autre pays
+                </button>
               </div>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-6">
-              {/* Step 1: Recipient */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-extrabold uppercase tracking-wider text-base-content/70">
-                    1. Destinataire
-                  </label>
-                  <div className="flex gap-1 rounded-xl bg-base-200 p-1 text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setRecipientType('contact')}
-                      className={`rounded-lg px-2.5 py-1 transition ${
-                        recipientType === 'contact'
-                          ? 'bg-base-100 text-primary shadow-sm'
-                          : 'text-base-content/60 hover:text-base-content'
-                      }`}
-                    >
-                      Récents
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRecipientType('custom')}
-                      className={`rounded-lg px-2.5 py-1 transition ${
-                        recipientType === 'custom'
-                          ? 'bg-base-100 text-primary shadow-sm'
-                          : 'text-base-content/60 hover:text-base-content'
-                      }`}
-                    >
-                      Nouveau numéro
-                    </button>
-                  </div>
+              {transferMode === 'cross' && (
+                <div
+                  role="status"
+                  className="alert alert-info rounded-2xl text-sm"
+                >
+                  Les trajets entre pays sont bientôt disponibles. La
+                  documentation SasPay ne confirme pas encore ce parcours pour
+                  votre compte.
                 </div>
-
-                {recipientType === 'contact' ? (
-                  loadingRecipients ? (
-                    <div className="grid grid-cols-4 gap-2">
-                      {[1, 2, 3, 4].map((i) => (
-                        <div
-                          key={i}
-                          className="h-20 animate-pulse rounded-2xl border border-base-200 bg-base-200"
-                        />
+              )}
+              <fieldset className="space-y-3">
+                <legend className="text-base font-bold">Trajet</legend>
+                <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+                  <label className="form-control">
+                    <span className="label py-0 pb-1 text-xs text-base-content/60">
+                      {content.from}
+                    </span>
+                    <select
+                      aria-label={content.from}
+                      className="select select-bordered min-h-11 w-full rounded-xl bg-base-100"
+                      value={country}
+                      onChange={(event) => {
+                        const nextCountry = event.target.value
+                        setCountry(nextCountry)
+                        if (transferMode === 'same') {
+                          setRecipientCountry(nextCountry)
+                        }
+                      }}
+                    >
+                      <option value="">{content.countryPlaceholder}</option>
+                      {countries.map((item) => (
+                        <option key={item.country} value={item.country}>
+                          {item.countryName ??
+                            countryConfig[
+                              item.country as keyof typeof countryConfig
+                            ]?.name ??
+                            item.country}
+                        </option>
                       ))}
-                    </div>
-                  ) : noRecipients ? (
-                    /* Empty state destinataires */
-                    <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-base-300 bg-base-50 p-6 text-center">
-                      <div className="flex size-12 items-center justify-center rounded-2xl bg-base-200 text-base-content/40">
-                        <UserX className="size-6" />
-                      </div>
-                      <div>
-                        <p className="font-bold text-sm text-base-content">
-                          Aucun destinataire
-                        </p>
-                        <p className="mt-0.5 text-xs text-base-content/55">
-                          Vous n'avez encore envoyé de l'argent à personne. Utilisez "Nouveau numéro" pour envoyer directement.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setRecipientType('custom')}
-                        className="btn btn-outline btn-sm rounded-2xl gap-2 font-bold"
-                      >
-                        Saisir un numéro
-                        <ArrowRight className="size-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        {recentRecipients.slice(0, 4).map((r, idx) => {
-                          const isSelected = selectedRecipientPhone === r.phone
-                          const colorCls = AVATAR_COLORS[idx % AVATAR_COLORS.length]
-                          return (
-                            <button
-                              key={r.phone}
-                              type="button"
-                              onClick={() => setSelectedRecipientPhone(r.phone)}
-                              className={`flex flex-col items-center rounded-2xl border p-3 text-center transition ${
-                                isSelected
-                                  ? 'border-primary bg-primary/10 shadow-sm ring-2 ring-primary/20'
-                                  : 'border-base-200 bg-base-100 hover:border-base-300 hover:bg-base-200/50'
-                              }`}
-                            >
-                              <div
-                                className={`flex size-10 items-center justify-center rounded-xl text-xs font-extrabold ${colorCls}`}
-                              >
-                                {getInitials(r.name)}
-                              </div>
-                              <span className="mt-2 w-full truncate text-xs font-bold text-base-content">
-                                {r.name.split(' ')[0]}
-                              </span>
-                              <span className="w-full truncate text-[10px] text-base-content/50">
-                                {r.phone.slice(-4)}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
+                    </select>
+                  </label>
+                  <ArrowRight className="mb-3 size-4 text-base-content/35" />
+                  <label className="form-control">
+                    <span className="label py-0 pb-1 text-xs text-base-content/60">
+                      {content.to}
+                    </span>
+                    <select
+                      aria-label={content.to}
+                      className="select select-bordered min-h-11 w-full rounded-xl bg-base-100"
+                      value={
+                        transferMode === 'same' ? country : recipientCountry
+                      }
+                      onChange={(event) => {
+                        if (transferMode === 'same') {
+                          setCountry(event.target.value)
+                        } else {
+                          setRecipientCountry(event.target.value)
+                        }
+                      }}
+                    >
+                      <option value="">{content.countryPlaceholder}</option>
+                      {countries.map((item) => (
+                        <option key={item.country} value={item.country}>
+                          {item.countryName ??
+                            countryConfig[
+                              item.country as keyof typeof countryConfig
+                            ]?.name ??
+                            item.country}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </fieldset>
 
-                      <select
-                        aria-label="Sélectionner un destinataire"
-                        value={selectedRecipientPhone}
-                        onChange={(e) => setSelectedRecipientPhone(e.target.value)}
-                        className="select select-bordered w-full rounded-2xl text-sm font-medium"
-                      >
-                        {recentRecipients.map((r) => (
-                          <option key={r.phone} value={r.phone}>
-                            {r.name} ({r.phone})
+              <label className="form-control gap-2">
+                <span className="label p-0">
+                  <span className="label-text font-bold">{content.sender}</span>
+                </span>
+                <PhoneInput
+                  id="sender-phone"
+                  name="senderPhone"
+                  countryCode={country}
+                  value={senderPhone}
+                  onChange={setSenderPhone}
+                  placeholder={content.senderPlaceholder}
+                />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="form-control gap-1.5">
+                    <span className="label p-0">
+                      <span className="label-text text-xs font-semibold">
+                        Réseau expéditeur
+                      </span>
+                    </span>
+                    <select
+                      aria-label="Réseau de l’expéditeur"
+                      className="select select-bordered min-h-11 rounded-xl bg-base-100"
+                      value={network}
+                      onChange={(event) => setNetwork(event.target.value)}
+                    >
+                      {routes
+                        .filter(
+                          (item) =>
+                            item.country === country && item.payin !== false,
+                        )
+                        .map((item) => (
+                          <option key={item.network} value={item.network}>
+                            {item.networkName ?? item.network}
                           </option>
                         ))}
-                      </select>
-                    </div>
-                  )
-                ) : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-base-content/60">
-                        Nom du bénéficiaire
-                      </label>
-                      <div className="relative">
-                        <User className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-base-content/40" />
-                        <input
-                          type="text"
-                          placeholder="ex: Jean Dupont"
-                          value={customName}
-                          onChange={(e) => setCustomName(e.target.value)}
-                          className="input input-bordered w-full rounded-2xl pl-10 text-sm font-medium"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-base-content/60">
-                        Numéro de téléphone
-                        {isSandbox && (
-                          <span className="ml-1 text-amber-600">(numéro payout en sandbox)</span>
-                        )}
-                      </label>
-                      <div className="relative">
-                        <Phone className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-base-content/40" />
-                        <input
-                          type="tel"
-                          placeholder={isSandbox ? 'ex: 4149518161' : '+242 06 000 00 00'}
-                          value={customPhone}
-                          onChange={(e) => setCustomPhone(e.target.value)}
-                          className="input input-bordered w-full rounded-2xl pl-10 text-sm font-medium"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Step 2: Amount (en USD en sandbox) */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-extrabold uppercase tracking-wider text-base-content/70">
-                    2. Montant à envoyer
+                    </select>
                   </label>
-                  <span className="text-xs font-semibold text-base-content/50">
-                    Min : {minAmount} {currency}
-                  </span>
-                </div>
-
-                <div className="relative">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={formatNumber(rawAmount)}
-                    onChange={(e) => handleAmountChange(e.target.value)}
-                    className="input input-bordered h-16 w-full rounded-2xl pr-20 text-3xl font-extrabold tracking-tight"
-                    placeholder="0"
-                  />
-                  <div className="absolute right-3 top-1/2 -translate-y-1/2 rounded-xl bg-base-200 px-3 py-1.5 text-xs font-extrabold text-base-content/80">
-                    {currency}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {quickAmounts.map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setAmountStr(amt.toString())}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
-                        rawAmount === amt
-                          ? 'bg-primary text-primary-content shadow-sm'
-                          : 'border border-base-200 bg-base-200/50 hover:bg-base-200 text-base-content/75'
-                      }`}
+                  <label className="form-control gap-1.5">
+                    <span className="label p-0">
+                      <span className="label-text text-xs font-semibold">
+                        Réseau destinataire
+                      </span>
+                    </span>
+                    <select
+                      aria-label="Réseau du destinataire"
+                      className="select select-bordered min-h-11 rounded-xl bg-base-100"
+                      value={recipientNetwork}
+                      onChange={(event) =>
+                        setRecipientNetwork(event.target.value)
+                      }
+                      disabled={recipientRoutes.length === 0}
                     >
-                      +{amt} {currency}
-                    </button>
-                  ))}
+                      {recipientRoutes.map((item) => (
+                        <option key={item.network} value={item.network}>
+                          {item.networkName ?? item.network}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
-              </div>
+                {recipientRoutes.length === 0 && (
+                  <p className="text-xs text-warning">
+                    Aucun réseau de versement disponible pour ce trajet.
+                  </p>
+                )}
+              </label>
 
-              {/* Step 3: Passerelle de paiement */}
-              <div className="space-y-3">
-                <label className="text-xs font-extrabold uppercase tracking-wider text-base-content/70">
-                  3. Mode de règlement
-                </label>
-                <div className="flex items-center gap-3.5 rounded-2xl border border-primary/20 bg-primary/5 p-4">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-content text-xs font-black uppercase">
-                    MNR
+              <label className="form-control gap-2">
+                <span className="label p-0">
+                  <span className="label-text font-bold">
+                    {content.recipient}
                   </span>
-                  <div>
-                    <p className="font-bold text-sm text-base-content">Passerelle sécurisée Moneroo</p>
-                    <p className="text-xs text-base-content/60">
-                      {isSandbox
-                        ? 'Mode sandbox — saisissez le numéro de paiement sur la page Moneroo'
-                        : 'Choix du moyen (Mobile Money, Carte) sur la page de paiement'}
-                    </p>
+                </span>
+                <PhoneInput
+                  id="recipient-phone"
+                  name="recipientPhone"
+                  countryCode={
+                    transferMode === 'same' ? country : recipientCountry
+                  }
+                  value={recipient}
+                  onChange={setRecipient}
+                  list="recipient-options"
+                  placeholder={content.recipientPlaceholder}
+                />
+                <datalist id="recipient-options">
+                  {contacts.map((item) => (
+                    <option key={item.phone} value={item.phone}>
+                      {item.name}
+                    </option>
+                  ))}
+                </datalist>
+              </label>
+
+              <label className="form-control gap-2">
+                <span className="label p-0">
+                  <span className="label-text font-bold">{content.amount}</span>
+                </span>
+                <div className="join w-full">
+                  <input
+                    required
+                    aria-label={content.amount}
+                    autoComplete="off"
+                    inputMode="decimal"
+                    type="text"
+                    placeholder={content.amountPlaceholder}
+                    className="input input-bordered join-item min-h-16 min-w-0 flex-1 rounded-l-xl bg-base-100 text-3xl font-extrabold tracking-tight"
+                    value={formatInput(amount)}
+                    onChange={(event) =>
+                      setAmount(
+                        event.target.value
+                          .replace(/[^\d.,]/g, '')
+                          .replace(',', '.'),
+                      )
+                    }
+                  />
+                  <span className="join-item flex min-h-16 items-center rounded-r-xl border border-l-0 border-base-300 bg-base-200 px-3 text-sm font-bold text-base-content/65">
+                    {currency === 'XOF' || currency === 'XAF'
+                      ? 'FCFA'
+                      : currency || '—'}
+                  </span>
+                </div>
+                <span className="label px-0 pt-1 text-xs text-base-content/50">
+                  {min && Number(min) > 0
+                    ? `Minimum : ${formatLimit(min)} `
+                    : ''}
+                  {max ? `Maximum : ${formatLimit(max)} ` : ''}
+                  {currency === 'XOF' || currency === 'XAF' ? 'FCFA' : currency}
+                </span>
+              </label>
+
+              {amountIsValid && (
+                <div className="space-y-3 rounded-2xl border border-base-200 bg-base-200/50 p-4 text-sm">
+                  <div className="flex justify-between">
+                    <span>{content.youPay}</span>
+                    <span className="font-medium">
+                      {formatMoney(amount, currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-base-content/70">
+                    <span>{content.fees}</span>
+                    <span className="font-medium">{content.feesPending}</span>
+                  </div>
+                  <div className="flex justify-between text-base font-extrabold">
+                    <span>{content.total}</span>
+                    <span className="text-primary">
+                      {formatMoney(amount, currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{content.receives}</span>
+                    <span className="font-medium">
+                      {formatMoney(amount, currency)}
+                    </span>
                   </div>
                 </div>
-              </div>
+              )}
 
-              {/* Note */}
+              {state === 'failed' && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="flex items-center justify-between gap-3 rounded-xl bg-error/10 px-3 py-2 text-sm text-error"
+                >
+                  <span>{error || 'Envoi impossible.'}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm text-error"
+                    onClick={() => setState('idle')}
+                  >
+                    <RefreshCw className="size-3.5" />
+                    {content.retry}
+                  </button>
+                </div>
+              )}
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-base-content/60">
-                  Motif ou message (optionnel)
-                </label>
-                <input
-                  type="text"
-                  placeholder="ex: Cadeau, loyer, courses..."
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  className="input input-bordered w-full rounded-2xl text-sm"
-                />
-              </div>
-
-              {/* Submit — comportement inchangé */}
-              <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={rawAmount < minAmount || isSubmitting || (recipientType === 'contact' && noRecipients && !selectedRecipientPhone)}
-                  className="btn btn-primary h-14 w-full rounded-2xl text-base font-bold shadow-xl shadow-primary/25 transition disabled:opacity-50"
+                  disabled={!formIsValid || loading}
+                  className="btn btn-primary min-h-12 w-full rounded-xl text-base font-bold"
                 >
-                  {isSubmitting ? (
+                  {loading ? (
                     <span className="loading loading-spinner" />
                   ) : (
                     <>
-                      Payer et envoyer{' '}
-                      {rawAmount > 0 ? `${formatNumber(displayTotal)} ${currency}` : ''}
-                      <ArrowRight className="size-5" />
+                      {content.send}
+                      {amountIsValid
+                        ? ` · ${formatMoney(amount, currency)}`
+                        : ''}
+                      <ArrowRight className="size-4" />
                     </>
                   )}
                 </button>
-                <div className="mt-3.5 flex items-center justify-center gap-2 text-xs font-medium text-base-content/50">
-                  <LockKeyhole className="size-3.5 text-primary" />
-                  <span>Redirection sécurisée vers la passerelle Moneroo</span>
-                </div>
+                {helperText && (
+                  <p className="mt-2 text-center text-xs text-base-content/50">
+                    {helperText}
+                  </p>
+                )}
               </div>
             </form>
-          </div>
+          )}
+        </section>
 
-          {/* Sidebar */}
-          <div className="space-y-5">
-            <div className="rounded-[2.5rem] border border-base-200/80 bg-base-100 p-6 shadow-xl shadow-base-content/5 sm:p-7">
-              <div className="mb-5 flex items-center justify-between border-b border-base-200 pb-4">
-                <h3 className="font-display font-bold text-lg text-base-content">
-                  Récapitulatif en direct
-                </h3>
-                <span className="badge badge-primary badge-sm font-bold">Instantané</span>
-              </div>
-
-              <div className="space-y-4 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-base-content/60">Destinataire</span>
-                  <span className="font-bold text-right text-base-content truncate max-w-[180px]">
-                    {recipientType === 'custom'
-                      ? customName.trim() || '—'
-                      : activeRecipient?.name || '—'}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-base-content/60">Passerelle</span>
-                  <span className="font-bold text-base-content">Moneroo</span>
-                </div>
-
-                <div className="divider my-1" />
-
-                <div className="flex items-center justify-between">
-                  <span className="text-base-content/60">Montant envoyé</span>
-                  <span className="font-bold text-base-content">
-                    {formatNumber(rawAmount)} {currency}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1 text-base-content/60">
-                    <span>Frais de passerelle</span>
-                    {isSandbox && <span className="badge badge-ghost badge-xs">Sandbox</span>}
-                  </div>
-                  <span className="font-bold text-base-content">
-                    {formatNumber(displayFee)} {currency}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between rounded-2xl bg-base-200/60 p-3.5">
-                  <div>
-                    <span className="text-xs font-bold text-base-content/70 block">
-                      Total à régler
-                    </span>
-                    <span className="text-[11px] text-base-content/50">
-                      Via Moneroo Checkout
-                    </span>
-                  </div>
-                  <span className="font-display text-xl font-extrabold text-primary">
-                    {formatNumber(displayTotal)} {currency}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between text-xs text-emerald-600 font-semibold px-1">
-                  <span>Net prévu pour le bénéficiaire</span>
-                  <span>
-                    {formatNumber(rawAmount)} {currency}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[2rem] border border-primary/20 bg-primary/5 p-6 text-sm">
-              <div className="flex items-start gap-3">
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-                  <ShieldCheck className="size-5" />
-                </div>
-                <div className="space-y-1">
-                  <p className="font-bold text-base-content">Passerelle directe sans rétention</p>
-                  <p className="text-xs leading-relaxed text-base-content/70">
-                    NexPay connecte directement vos comptes opérateurs via Moneroo
-                    sans stocker votre argent.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[2rem] border border-base-200 bg-base-100 p-5 text-xs text-base-content/60 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                <span>Zéro frais cachés, taux transparents</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                <span>Validation sécurisée par Moneroo</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                <span>Traçabilité immédiate dans votre historique</span>
-              </div>
-            </div>
-          </div>
-        </div>
+        {sandbox && (
+          <details className="rounded-2xl border border-base-200 bg-base-100 px-4 py-3 text-sm">
+            <summary className="flex cursor-pointer list-none items-center justify-between font-semibold">
+              <span>{content.testNumbers}</span>
+              <ChevronDown className="size-4 text-base-content/45" />
+            </summary>
+            <ul className="mt-3 space-y-2 border-t border-base-200 pt-3 text-xs text-base-content/65">
+              {sandbox.paymentNumbers.map((item) => (
+                <li key={item.phone} className="flex justify-between gap-3">
+                  <code className="font-mono text-base-content">
+                    {item.phone}
+                  </code>
+                  <span>{item.label}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </div>
     </DashboardLayout>
+  )
+}
+
+function StatusPanel({
+  icon,
+  title,
+  text,
+  children,
+}: {
+  icon: React.ReactNode
+  title: string
+  text: string
+  children?: React.ReactNode
+}) {
+  return (
+    <div className="mx-auto flex min-h-[60vh] w-full max-w-[32rem] items-center justify-center">
+      <section className="w-full rounded-[2rem] border border-base-200 bg-base-100 p-7 text-center shadow-xl shadow-base-content/5">
+        <div className="mb-4 flex justify-center">{icon}</div>
+        <h1 className="font-display text-xl font-bold">{title}</h1>
+        <p className="mt-2 text-sm text-base-content/60">{text}</p>
+        {children && <div className="mt-6 space-y-2">{children}</div>}
+      </section>
+    </div>
   )
 }

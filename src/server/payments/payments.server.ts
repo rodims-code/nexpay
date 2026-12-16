@@ -1,81 +1,156 @@
-/**
- * Rôle : logique métier serveur pour les paiements.
- * Ce module s'exécute STRICTEMENT côté serveur.
- * Il ne doit JAMAIS être importé dans le bundle client.
- */
 import '@tanstack/react-start/server-only'
+import crypto from 'node:crypto'
 import { getRequestHeaders } from '@tanstack/react-start/server'
-import { and, eq, or } from 'drizzle-orm'
+import { and, eq, gte, or } from 'drizzle-orm'
 import { db } from '#/db'
 import { paymentTransaction, transaction } from '#/db/schema'
 import { auth } from '#/lib/auth'
-import { calculatePaymentTotal, paymentConfig, validatePaymentAmount } from './config.ts'
+import { canTransition, decimal, paymentConfig } from './config.ts'
 import { getProvider } from './registry.ts'
-
-// ─── Helper d'authentification ─────────────────────────────────────────────────
+import type { TransferStatus } from './types.ts'
 
 export async function requireAuthenticatedUser() {
   const session = await auth.api.getSession({ headers: getRequestHeaders() })
-  if (!session?.user) {
-    throw new Error('Utilisateur non authentifié')
-  }
+  if (!session?.user) throw new Error('Utilisateur non authentifié')
   return session.user
 }
-
-// ─── Synchronisation du statut via Moneroo ─────────────────────────────────────
-
+function transition(id: string, from: TransferStatus, to: TransferStatus) {
+  if (!canTransition(from, to))
+    throw new Error('Transition de paiement invalide')
+  return db
+    .update(transaction)
+    .set({ status: to, updatedAt: new Date() })
+    .where(and(eq(transaction.id, id), eq(transaction.status, from)))
+}
 export async function synchronizePayment(
   payment: typeof paymentTransaction.$inferSelect,
 ) {
-  // Si pas de référence fournisseur, on ne peut pas vérifier.
   if (!payment.providerReference) return payment
-
-  const verified = await getProvider('moneroo').verifyPayment(payment.providerReference)
-
-  let finalStatus = verified.status
-  if (
-    verified.status === 'success' &&
-    (verified.amount !== payment.amount ||
-      verified.currency.toUpperCase() !== payment.currency.toUpperCase())
-  ) {
-    console.error(
-      `[payment] Montant/devise Moneroo (${verified.amount} ${verified.currency}) ` +
-        `≠ base (${payment.amount} ${payment.currency}) — paymentId: ${payment.id}`,
+  const [currentTransfer] = await db
+    .select()
+    .from(transaction)
+    .where(eq(transaction.id, payment.transactionId))
+    .limit(1)
+  if (currentTransfer?.status === 'payout_pending' && payment.payoutReference) {
+    const payoutStatus = await getProvider().verifyPayout(
+      payment.payoutReference,
     )
-    finalStatus = 'failed'
+    if (payoutStatus.status === 'success')
+      await transition(payment.transactionId, 'payout_pending', 'paid_out')
+    if (
+      payoutStatus.status === 'failed' ||
+      payoutStatus.status === 'cancelled'
+    ) {
+      await transition(payment.transactionId, 'payout_pending', 'payout_failed')
+      await transition(
+        payment.transactionId,
+        'payout_failed',
+        'manual_settlement',
+      )
+    }
+    return payment
   }
-
+  const verified = await getProvider().verifyPayment(payment.providerReference)
+  const ok =
+    verified.status === 'success' &&
+    (!verified.amount || verified.amount === payment.amount) &&
+    verified.currency.toUpperCase() === payment.currency.toUpperCase()
+  const next =
+    verified.status === 'success' && ok
+      ? 'success'
+      : verified.status === 'failed' || verified.status === 'cancelled'
+        ? 'failed'
+        : 'pending'
   const [updated] = await db
     .update(paymentTransaction)
-    .set({ status: finalStatus, updatedAt: new Date() })
+    .set({ status: next, updatedAt: new Date() })
     .where(eq(paymentTransaction.id, payment.id))
     .returning()
-
-  // Si le paiement est confirmé, on passe aussi le transfert en 'paid'.
-  if (finalStatus === 'success') {
-    await db
-      .update(transaction)
-      .set({ status: 'paid', updatedAt: new Date() })
-      .where(eq(transaction.id, payment.transactionId))
+  const [transfer] = await db
+    .select()
+    .from(transaction)
+    .where(eq(transaction.id, payment.transactionId))
+    .limit(1)
+  if (next === 'success' && transfer?.status === 'payment_pending') {
+    await transition(payment.transactionId, 'payment_pending', 'paid')
+    const route = paymentConfig.routes.find(
+      (item) =>
+        item.network ===
+          (transfer.recipientNetwork ?? transfer.paymentMethodBadge) &&
+        item.currency === transfer.currency,
+    )
+    if (!route) return updated
+    await transition(payment.transactionId, 'paid', 'payout_pending')
+    const payoutKey = payment.payoutIdempotencyKey ?? crypto.randomUUID()
+    if (route.payout === false) {
+      await transition(payment.transactionId, 'payout_pending', 'payout_failed')
+      await transition(
+        payment.transactionId,
+        'payout_failed',
+        'manual_settlement',
+      )
+      return updated
+    }
+    try {
+      const payout = await getProvider().initiatePayout({
+        amount: transfer.amount,
+        currency: transfer.currency,
+        country: route.country,
+        method: route.network,
+        customerPhone: transfer.recipientPhone,
+        recipientMsisdn: transfer.recipientPhone,
+        description: `Versement NexPay ${transfer.reference}`,
+        idempotencyKey: payoutKey,
+      })
+      await db
+        .update(paymentTransaction)
+        .set({
+          payoutReference: payout.providerReference,
+          payoutIdempotencyKey: payoutKey,
+          updatedAt: new Date(),
+        })
+        .where(eq(paymentTransaction.id, payment.id))
+      const payoutStatus = await getProvider().verifyPayout(
+        payout.providerReference,
+      )
+      if (payoutStatus.status === 'success')
+        await transition(payment.transactionId, 'payout_pending', 'paid_out')
+      if (
+        payoutStatus.status === 'failed' ||
+        payoutStatus.status === 'cancelled'
+      ) {
+        await transition(
+          payment.transactionId,
+          'payout_pending',
+          'payout_failed',
+        )
+        await transition(
+          payment.transactionId,
+          'payout_failed',
+          'manual_settlement',
+        )
+      }
+    } catch {
+      await transition(payment.transactionId, 'payout_pending', 'payout_failed')
+      await transition(
+        payment.transactionId,
+        'payout_failed',
+        'manual_settlement',
+      )
+    }
   }
-
+  if (next === 'failed' && transfer?.status === 'payment_pending')
+    await transition(payment.transactionId, 'payment_pending', 'payment_failed')
   return updated
 }
-
-// ─── Statut de retour de paiement ─────────────────────────────────────────────
-
 export async function getPaymentStatusServer(paymentId: string) {
-  const session = await auth.api.getSession({ headers: getRequestHeaders() })
-  const userId = session?.user?.id
-
-  // Recherche d'abord par ID interne NexPay (UUID) ou par providerReference Moneroo
   const rows = await db
-    .select({
-      payment: paymentTransaction,
-      userId: transaction.userId,
-    })
+    .select({ payment: paymentTransaction, userId: transaction.userId })
     .from(paymentTransaction)
-    .innerJoin(transaction, eq(paymentTransaction.transactionId, transaction.id))
+    .innerJoin(
+      transaction,
+      eq(paymentTransaction.transactionId, transaction.id),
+    )
     .where(
       or(
         eq(paymentTransaction.id, paymentId),
@@ -83,118 +158,154 @@ export async function getPaymentStatusServer(paymentId: string) {
       ),
     )
     .limit(1)
-
-  const row = rows[0]
-
-  if (!row) {
-    console.warn(`[payment] Retour: aucun paiement trouvé pour l'identifiant '${paymentId}'`)
-    throw new Error('Paiement introuvable')
-  }
-
-  // Si l'utilisateur est connecté, on s'assure qu'il est bien le propriétaire de la transaction
-  if (userId && row.userId !== userId) {
-    console.warn(`[payment] Retour: utilisateur ${userId} non autorisé pour le paiement ${paymentId}`)
+  if (!rows[0]) throw new Error('Paiement introuvable')
+  const user = await auth.api.getSession({ headers: getRequestHeaders() })
+  if (user?.user && user.user.id !== rows[0].userId)
     throw new Error('Non autorisé')
+  const payment = await synchronizePayment(rows[0].payment)
+  const [transfer] = await db
+    .select({ status: transaction.status })
+    .from(transaction)
+    .where(eq(transaction.id, payment.transactionId))
+    .limit(1)
+  return {
+    status: payment.status,
+    transferStatus: transfer?.status ?? 'created',
   }
-
-  const payment =
-    row.payment.status === 'pending'
-      ? await synchronizePayment(row.payment)
-      : row.payment
-
-  return { status: payment.status as string }
 }
-
-// ─── Initialisation de paiement ────────────────────────────────────────────────
-
+export async function getPaymentRatesServer() {
+  return getProvider().getRates()
+}
+export async function reconcilePendingTransactionsServer() {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000)
+  const rows = await db
+    .select({ payment: paymentTransaction })
+    .from(paymentTransaction)
+    .where(gte(paymentTransaction.updatedAt, since))
+    .limit(100)
+  for (const row of rows) {
+    if (row.payment.status === 'pending' || row.payment.status === 'success') {
+      try {
+        await synchronizePayment(row.payment)
+      } catch {
+        /* La prochaine réconciliation reprendra sans exposer l’erreur. */
+      }
+    }
+  }
+}
 export async function initiatePaymentServer(data: {
-  amount: number
+  amount: string
   recipientName: string
   recipientPhone: string
-  note?: string
+  senderPhone: string
+  senderNetwork: string
+  country: string
+  recipientNetwork: string
   originUrl: string
+  idempotencyKey?: string
 }) {
   const user = await requireAuthenticatedUser()
-
-  if (!validatePaymentAmount(data.amount)) {
-    throw new Error(
-      `Montant invalide : doit être entre ${paymentConfig.minimumAmount} et ${paymentConfig.maximumAmount} ${paymentConfig.currency}`,
-    )
+  if (data.idempotencyKey) {
+    const [existing] = await db
+      .select({ payment: paymentTransaction })
+      .from(paymentTransaction)
+      .innerJoin(
+        transaction,
+        eq(paymentTransaction.transactionId, transaction.id),
+      )
+      .where(
+        and(
+          eq(paymentTransaction.idempotencyKey, data.idempotencyKey),
+          eq(transaction.userId, user.id),
+        ),
+      )
+      .limit(1)
+    if (existing) return { checkoutUrl: '', paymentId: existing.payment.id }
   }
-  if (!data.recipientName.trim() || !data.recipientPhone.trim()) {
-    throw new Error('Destinataire invalide')
-  }
-
-  const total = calculatePaymentTotal(data.amount)
-
+  const amount = decimal(data.amount)
+  const route = paymentConfig.routes.find(
+    (r) =>
+      r.country === data.country &&
+      r.network === data.senderNetwork &&
+      r.payin !== false,
+  )
+  if (
+    !route ||
+    route.currency !==
+      (paymentConfig.routes.find((r) => r.network === data.recipientNetwork)
+        ?.currency ?? route.currency)
+  )
+    throw new Error('Trajet non disponible')
+  if (
+    (paymentConfig.minimumAmount &&
+      Number(amount) < Number(paymentConfig.minimumAmount)) ||
+    (paymentConfig.maximumAmount &&
+      Number(amount) > Number(paymentConfig.maximumAmount))
+  )
+    throw new Error('Montant hors limites')
+  const idempotencyKey = crypto.randomUUID()
+  const total = amount
   const [transfer] = await db
     .insert(transaction)
     .values({
       id: crypto.randomUUID(),
       reference: `NP-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
       userId: user.id,
-      recipientName: data.recipientName.trim(),
+      recipientName: data.recipientName.trim() || 'Destinataire',
       recipientPhone: data.recipientPhone.trim(),
-      amount: String(data.amount),
-      fee: String(paymentConfig.fixedFee),
-      total: String(total),
-      currency: paymentConfig.currency,
-      paymentMethodName: 'Moneroo',
-      paymentMethodBadge: 'MNR',
-      status: 'awaiting_payment',
-      note: data.note?.trim() || null,
+      amount,
+      fee: '0.00',
+      total,
+      currency: route.currency,
+      paymentMethodName: 'SasPay',
+      paymentMethodBadge: data.senderNetwork,
+      recipientNetwork: data.recipientNetwork,
+      status: 'created',
     })
     .returning()
-
   const [payment] = await db
     .insert(paymentTransaction)
     .values({
       id: crypto.randomUUID(),
       transactionId: transfer.id,
-      provider: 'moneroo',
+      provider: 'saspay',
       amount: total,
-      currency: paymentConfig.currency,
+      currency: route.currency,
       status: 'pending',
+      idempotencyKey: data.idempotencyKey ?? idempotencyKey,
     })
     .returning()
-
-  const returnUrl = new URL('/payment/return', data.originUrl)
-  returnUrl.searchParams.set('paymentId', payment.id)
-
+  await transition(transfer.id, 'created', 'payment_pending')
   try {
-    const initialized = await getProvider('moneroo').initiatePayment({
-      amount: payment.amount,
-      currency: payment.currency,
+    const result = await getProvider().initiatePayment({
+      amount: total,
+      currency: route.currency,
+      country: route.country,
+      network: route.network,
       description: `Transfert NexPay ${transfer.reference}`,
-      returnUrl: returnUrl.toString(),
       customer: {
         email: user.email,
         firstName: (user as any).firstName ?? user.name.split(' ')[0],
-        lastName: (user as any).lastName ?? (user.name.split(' ').slice(1).join(' ') || '-'),
+        lastName: (user as any).lastName ?? '-',
+        phone: data.senderPhone,
       },
-      metadata: {
-        payment_id: payment.id,
-        transaction_id: transfer.id,
-        user_id: user.id,
-      },
+      metadata: { payment_id: payment.id, transaction_id: transfer.id },
+      idempotencyKey: payment.idempotencyKey,
     })
-
     await db
       .update(paymentTransaction)
-      .set({ providerReference: initialized.providerReference, updatedAt: new Date() })
+      .set({
+        providerReference: result.providerReference,
+        updatedAt: new Date(),
+      })
       .where(eq(paymentTransaction.id, payment.id))
-
-    return {
-      checkoutUrl: initialized.checkoutUrl,
-      paymentId: payment.id,
-    }
-  } catch (err) {
+    return { checkoutUrl: result.checkoutUrl, paymentId: payment.id }
+  } catch (error) {
     await db
       .update(paymentTransaction)
       .set({ status: 'failed', updatedAt: new Date() })
       .where(eq(paymentTransaction.id, payment.id))
-
-    console.error('[payment] Échec initialisation Moneroo:', err)
-    throw new Error("Impossible d'initialiser le paiement. Veuillez réessayer.")
+    await transition(transfer.id, 'payment_pending', 'payment_failed')
+    throw new Error('Impossible d’initier le paiement')
   }
 }
